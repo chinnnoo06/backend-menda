@@ -246,12 +246,15 @@ Los controllers de analítica son los mismos para el cliente y el admin. Lo úni
 
 ### Cómo se conectan los datos
 
-El sitio del cliente solo lleva las etiquetas normales de GA4 (y PostHog si aplica). **No lleva código del panel.** La API lee por servidor. Las llaves nunca llegan al frontend.
+El sitio del cliente solo lleva las etiquetas normales de GA4 y los eventos de contacto. **No lleva código del panel.** La API lee por servidor. Las llaves nunca llegan al frontend.
 
-- **GA4 y Search Console:** una **cuenta de servicio** de Menda (`GOOGLE_CLIENT_EMAIL`, `GOOGLE_PRIVATE_KEY` en el `.env`) con la Google Analytics Data API y la Search Console API activadas. Por cada empresa, el cliente (o Menda) agrega ese correo como **Lector** en GA4 y con permiso **Restringido** en Search Console. El ID de propiedad y la URL viven en `DataSource`.
-- **PostHog (opcional):** consulta con HogQL y una llave personal de lectura (`POSTHOG_API_HOST`, `POSTHOG_PERSONAL_API_KEY`). El proyecto de cada empresa viene de `DataSource`. Sus grabaciones y mapas de calor no van en el panel.
-- **Contactos:** cada contacto es un evento clave de GA4: `contacto_whatsapp`, `contacto_telefono`, `contacto_correo`, `contacto_formulario`, `contacto_chat`. Los nombres de evento viven en `ConversionDefinition.rule`. **Abrir el chat no es contacto**: solo cuenta enviar el primer mensaje.
-- **Embudo:** reporte de embudos de la API de GA4 (versión alfa; si cambia, se ajusta el repositorio). Pasos: visitaron → vieron productos o servicios (`SiteSection.countsAsInterest`) → te contactaron.
+- **GA4 y Search Console:** una **cuenta de servicio** de Menda (`GOOGLE_CLIENT_EMAIL`, `GOOGLE_PRIVATE_KEY` en el `.env`, librería `google-auth-library`) con la Google Analytics Data API y la Search Console API activadas. Por cada empresa, el cliente (o Menda) agrega ese correo como **Lector** en GA4 y con permiso **Restringido** en Search Console. El ID de propiedad (`492445778` o `properties/492445778`) y la URL (`sc-domain:dilae.com.mx` o `https://…/`) viven en `DataSource.identifier`.
+- **PostHog: fuera de la fase 1.** El panel usa solo GA4 y Search Console: no hay repositorio, ni "Probar conexión", ni variables de PostHog. La fuente `posthog` siempre sale `off` y las `ConversionDefinition` con `source = posthog` se ignoran. La comprobación de que los contactos cuadran (GA4 contra PostHog en dilae) se hace con consultas HogQL sueltas, fuera del panel.
+- **Contactos:** cada contacto es un evento clave de GA4: `contacto_whatsapp`, `contacto_telefono`, `contacto_correo`, `contacto_formulario`, `contacto_chat`. Los nombres de evento viven en `ConversionDefinition.rule` (se cuenta `eventCount` filtrando por `eventName`, y aparte las personas distintas con `totalUsers`). **Abrir el chat no es contacto**: solo cuenta enviar el primer mensaje.
+- **Cómo los manda dilae** (`views/layout.php` de su sitio): `contacto_chat` con `Tawk_API.onChatMessageVisitor` (el primer mensaje del visitante; `onChatStarted` no cuenta) y una sola vez por visita con `sessionStorage`; `contacto_whatsapp` con el clic en cualquier enlace a `wa.me`; `contacto_telefono` con el clic en `tel:`; `contacto_formulario` con el `submit` de `.formulario-contacto-moderno`. Todos con `transport_type: 'beacon'`. Antes solo PostHog los contaba, por evento y reiniciando el chat en cada página: de ahí las 102 "conversiones" contra un embudo casi vacío.
+- **Embudo:** reporte de embudos de la API de GA4 (`v1alpha`, `runFunnelReport`; si cambia, se ajusta `getFunnel` en el repositorio). Embudo cerrado de personas: `visited` (`session_start`) → `interested` (`pagePath` que empieza con algún `SiteSection.countsAsInterest`; se omite si no hay) → `contacted` (algún evento de contacto). Si falla, `funnel` es `null` y el resto de la pantalla sigue.
+- **Secciones:** una ruta pertenece a la sección de prefijo más largo; `/` solo agrupa la portada, y `/productos` agrupa `/productos` y `/productos/…` pero no `/productos-nuevos` (`AnalyticsCalc.sectionOf`).
+- **Blog:** son las rutas que empiezan con el `pathPrefix` de la sección que empieza con `/blog` (si no hay, `/blog`). Sin `hasBlog` responde 404.
 
 ### Qué se reutiliza de Octa (`octa-studio-backend`)
 
@@ -260,7 +263,7 @@ El sitio del cliente solo lleva las etiquetas normales de GA4 (y PostHog si apli
 | `config/google.ts` (cuenta de servicio) | Nada |
 | `repositories/googleAnalytics.repository.ts` | Recibe el ID de propiedad de la empresa en lugar de `GA_PROPERTY_ID`. `sectionOf()` lee `SiteSection`. Se agrega ciudad, tasa de interacción, tiempo de interacción y canal de los contactos |
 | `repositories/searchConsole.repository.ts` | Recibe la URL de la empresa. Se agregan impresiones, CTR, posición, series en el tiempo, páginas y la comparación contra el periodo anterior |
-| `repositories/posthog.repository.ts` | Recibe el proyecto de la empresa. Las `CONDITIONS` fijas salen de `ConversionDefinition` |
+| `repositories/posthog.repository.ts` | No se usa en la fase 1 |
 | `services/analytics.service.ts` | Se divide por pantalla. Caché por empresa |
 | `utils/periods.ts` | Se agrega el periodo anterior equivalente para las comparaciones |
 
@@ -268,7 +271,7 @@ El sitio del cliente solo lleva las etiquetas normales de GA4 (y PostHog si apli
 
 ### Qué devuelve cada pantalla
 
-- Cada cifra principal trae el valor del periodo y el del **periodo anterior equivalente**, para que el frontend muestre "▲ 12% contra los 30 días anteriores".
+- Cada cifra principal es `{ current, previous }`: el valor del periodo y el del **periodo anterior equivalente**, para que el frontend muestre "▲ 12% contra los 30 días anteriores". `7days` y `30days` se comparan con los N días anteriores; `month`, `6months` y `12months`, con el mismo tramo uno, seis o doce meses antes (si el día no existe, el último del mes). **`today` y `all` no se comparan:** `previousRange` y cada `previous` son `null` (`utils/periods.ts`).
 - Cada respuesta trae el estado de cada fuente (`ok`, `error`, `off`) y `partial: true` si alguna falló. Si una fuente falla, el resto de la respuesta sigue funcionando.
 - Una fuente `off` nunca devuelve ceros como si fueran datos reales: devuelve `null`.
 - Los textos de "qué significa" **no** viven en la API; son fijos y están en el frontend.
@@ -279,11 +282,16 @@ El sitio del cliente solo lleva las etiquetas normales de GA4 (y PostHog si apli
   - **contacts:** contactos totales y por canal en el tiempo; "de cada 100 visitas, te contactaron"; embudo con el porcentaje de un paso al siguiente.
   - **blog:** solo si `hasBlog`. Vistas, artículos más leídos y de dónde llegan.
   - **realtime:** personas en el sitio ahora.
-- Search Console entrega los datos con 2 o 3 días de retraso (el frontend avisa en `today` y `7days`) y guarda unos 16 meses.
+- Search Console entrega los datos con 2 o 3 días de retraso (el frontend avisa en `today` y `7days`) y guarda unos 16 meses. Por eso **toda respuesta con datos de Search Console (summary y search) trae `gscDataUntil`**: la última fecha con datos (`YYYY-MM-DD`; `null` si la fuente está `off` o falló). En search, "hoy" es un solo día (Search Console no tiene horas).
+- **Búsquedas que suben y bajan:** se compara cada búsqueda entre los dos periodos por cambio de clics (desempate: impresiones) y **se ignoran las que tienen menos de 20 impresiones en los dos periodos** (`MOVERS_MIN_IMPRESSIONS`). En `today` y `all` las dos listas son `null`.
+- Rutas: un solo router (`routes/analytics/Analytics.routes.ts`) montado en `/api/company/analytics` (cliente) y en `/api/admin/companies/:companyId/analytics` (admin, "Ver como cliente"). Pantallas: `summary`, `search`, `visits`, `contacts`, `blog`, `realtime`; todas aceptan `?period=` menos `realtime`.
+- Admin: `POST /api/admin/companies/:companyId/sources/:type/test` (`ga4` o `gsc`) hace una consulta mínima y guarda `status`, `lastError` (en español) y `lastTestedAt`. `GET /api/admin/companies/:companyId/conversions/:conversionId/count` da eventos y personas de los últimos 30 días de un contacto de GA4.
+- Leer nunca cambia `DataSource.status`: una fuente `off` (o sin fila) no se consulta; una en `error` se vuelve a intentar. Eso solo lo cambia "Probar conexión".
 
 ### Caché
 
-- En memoria, **llave = empresa + pantalla + periodo**. 10 minutos para `today`, 1 hora para lo demás. Se guarda la promesa para que varias peticiones esperen la misma consulta. Una consulta fallida se olvida para reintentar.
+- En memoria (`services/analytics/AnalyticsCache.service.ts`), **llave = empresa + pantalla + periodo**. 10 minutos para `today`, 1 hora para lo demás y 1 minuto para `realtime`. Se guarda la promesa para que varias peticiones esperen la misma consulta. Una consulta fallida **o una respuesta con `partial: true`** se olvida para reintentar.
+- Ante un fallo de cuota (429), de Google (5xx) o de red se reintenta una vez a los 500 ms; los 4xx (permisos, ID mal) no se reintentan.
 - GA4 limita las consultas por propiedad al día: cada pantalla pide solo lo que muestra.
 - Fase 2: una tarea diaria en `jobs/` que guardará las cifras por día en la base.
 
@@ -299,9 +307,9 @@ El branding viaja dentro de `GET /auth/owner/me` (cliente, `TOwnerMeQuery`) y de
 
 `DATABASE_URL`, `SECRET_KEY`, `ADMIN_SECRET_KEY`, `FRONTEND_URL`, `PORT`, `UPLOADS_PATH`, más:
 
-- `GOOGLE_CLIENT_EMAIL`, `GOOGLE_PRIVATE_KEY`
-- `POSTHOG_API_HOST`, `POSTHOG_PERSONAL_API_KEY`
-- `ANALYTICS_TIMEZONE` (`America/Mexico_City`)
+- `GOOGLE_CLIENT_EMAIL`, `GOOGLE_PRIVATE_KEY` (con `\n` escapados en una sola línea; `env.ts` los convierte)
+- `ANALYTICS_TIMEZONE` (por defecto `America/Mexico_City`)
+- PostHog queda fuera de la fase 1: sin `POSTHOG_*` por ahora.
 - Datos del correo saliente (invitación, verificación y recuperación): por definir proveedor.
 
 Todo se lee en `config/env.ts`. El `.env` nunca se sube ni se imprime.
