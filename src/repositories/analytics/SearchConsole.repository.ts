@@ -32,6 +32,9 @@ export class SearchConsoleRepository {
             data: {
                 startDate: range.start,
                 endDate: range.end,
+                // Incluye los datos frescos (últimos 1 o 2 días, todavía provisionales), igual que la
+                // interfaz de Search Console. Con "final" las cifras salen menores y sin los últimos días
+                dataState: "all",
                 ...(options.dimensions ? { dimensions: options.dimensions } : {}),
                 ...(options.rowLimit ? { rowLimit: options.rowLimit } : {})
             },
