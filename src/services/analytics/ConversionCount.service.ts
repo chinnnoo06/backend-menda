@@ -34,6 +34,7 @@ export class ConversionCountService {
             return { range: { start: range.start, end: range.end }, eventName: conversion.rule, ...count }
         } catch (error) {
             console.error(`Conteo de conversión ${conversion.id}:`, error instanceof Error ? error.message : error)
+            if (DataSourceTestService.isApiDisabled(error)) throw new HttpError(502, DataSourceTestService.apiDisabledMessage(DataSourceType.GA4))
             throw new HttpError(502, DataSourceTestService.errorMessage(DataSourceType.GA4, AnalyticsSourceService.httpStatusOf(error)))
         }
     }

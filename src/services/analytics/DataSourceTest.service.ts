@@ -38,8 +38,20 @@ export class DataSourceTestService {
             return null;
         } catch (error) {
             console.error(`Probar conexión ${dataSource.type} (empresa ${dataSource.companyId}):`, error instanceof Error ? error.message : error);
+            if (this.isApiDisabled(error)) return this.apiDisabledMessage(dataSource.type);
             return this.errorMessage(dataSource.type, AnalyticsSourceService.httpStatusOf(error));
         }
+    }
+
+    // Google responde 403 también cuando la API no está activada en el proyecto de la cuenta de servicio
+    static isApiDisabled(error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        return /has not been used in project|is disabled|SERVICE_DISABLED/i.test(message);
+    }
+
+    static apiDisabledMessage(type: DataSourceType) {
+        const api = type === DataSourceType.GA4 ? "Google Analytics Data API" : "Google Search Console API";
+        return `La ${api} no está activada en el proyecto de Google Cloud de la cuenta de servicio. Actívala en console.cloud.google.com > APIs y servicios`;
     }
 
     static errorMessage(type: DataSourceType, status?: number) {
