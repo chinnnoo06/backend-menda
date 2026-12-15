@@ -40,4 +40,14 @@ describe("AnalyticsCache", () => {
         await AnalyticsCache.get("k", 1000, load, 1);
         expect(load).toHaveBeenCalledTimes(2);
     });
+
+    it("clearCompany olvida solo las pantallas de esa empresa", async () => {
+        const load = jest.fn(async () => ({ partial: false }));
+        await AnalyticsCache.get("1:summary:30days", 1000, load, 0);
+        await AnalyticsCache.get("12:summary:30days", 1000, load, 0);
+        AnalyticsCache.clearCompany(1);
+        await AnalyticsCache.get("1:summary:30days", 1000, load, 1);
+        await AnalyticsCache.get("12:summary:30days", 1000, load, 1);
+        expect(load).toHaveBeenCalledTimes(3);
+    });
 });

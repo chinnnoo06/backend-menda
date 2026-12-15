@@ -39,6 +39,12 @@ export class AnalyticsCache {
         return promise;
     }
 
+    // Al cambiar la configuración de una empresa (p. ej. "Probar conexión"), sus pantallas se vuelven a consultar
+    static clearCompany(companyId: number) {
+        const prefix = `${companyId}:`;
+        [...this.entries.keys()].forEach(key => { if (key.startsWith(prefix)) this.entries.delete(key); });
+    }
+
     static clear() {
         this.entries.clear();
     }

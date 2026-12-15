@@ -6,6 +6,7 @@ import { SearchConsoleRepository } from "../../repositories/analytics/SearchCons
 import { DataSourceStatus, DataSourceType } from "../../types/enums/company/dataSource.enums";
 import { TDataSourceTestResult } from "../../types/analytics/analytics.types";
 import { AnalyticsSourceService } from "./AnalyticsSource.service";
+import { AnalyticsCache } from "./AnalyticsCache.service";
 
 export class DataSourceTestService {
 
@@ -17,6 +18,8 @@ export class DataSourceTestService {
         dataSource.lastError = lastError;
         dataSource.lastTestedAt = new Date();
         await dataSource.save();
+
+        AnalyticsCache.clearCompany(dataSource.companyId);
 
         return {
             status: dataSource.status,
