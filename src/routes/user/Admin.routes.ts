@@ -9,6 +9,11 @@ import { CompanyController } from "../../controllers/company/Company.controller"
 import { authAdmin } from "../../middleware/auth"
 import { validateChangePasswordInput, validateRequestEmailChangeInput } from "../../middleware/user/user"
 import { AdminController } from "../../controllers/user/Admin.controller"
+import { validateDataSourceExists, validateTestableSourceTypeParam } from "../../middleware/company/dataSource"
+import { DataSourceTestController } from "../../controllers/analytics/DataSourceTest.controller"
+import { validateConversionExists, validateConversionIdParam } from "../../middleware/company/conversionDefinition"
+import { ConversionCountController } from "../../controllers/analytics/ConversionCount.controller"
+import analyticsRouter from "../analytics/Analytics.routes"
 
 const router: Router = Router()
 
@@ -87,6 +92,34 @@ router.patch('/companies/:companyId/reactivate',
     handleInputErrors,
     validateCompanyExists,
     CompanyController.reactivateCompany
+)
+
+// --- Analítica de una empresa ---
+
+router.post('/companies/:companyId/sources/:type/test',
+    validateCompanyIdParam,
+    validateTestableSourceTypeParam,
+    handleInputErrors,
+    validateCompanyExists,
+    validateDataSourceExists,
+    DataSourceTestController.testConnection
+)
+
+router.get('/companies/:companyId/conversions/:conversionId/count',
+    validateCompanyIdParam,
+    validateConversionIdParam,
+    handleInputErrors,
+    validateCompanyExists,
+    validateConversionExists,
+    ConversionCountController.getLast30DaysCount
+)
+
+// "Ver como cliente": las mismas pantallas que /api/company/analytics
+router.use('/companies/:companyId/analytics',
+    validateCompanyIdParam,
+    handleInputErrors,
+    validateCompanyExists,
+    analyticsRouter
 )
 
 export default router

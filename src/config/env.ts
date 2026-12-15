@@ -14,3 +14,8 @@ export const SMTP_PORT = process.env.SMTP_PORT!
 export const SMTP_USER = process.env.SMTP_USER!
 export const SMTP_PASS = process.env.SMTP_PASS!
 export const ADMIN_SEED_PASSWORD = process.env.ADMIN_SEED_PASSWORD
+
+// --- Analítica ---
+export const GOOGLE_CLIENT_EMAIL = process.env.GOOGLE_CLIENT_EMAIL || ''
+export const GOOGLE_PRIVATE_KEY = (process.env.GOOGLE_PRIVATE_KEY || '').replace(/\\n/g, '\n')
+export const ANALYTICS_TIMEZONE = process.env.ANALYTICS_TIMEZONE || 'America/Mexico_City'

@@ -7,4 +7,12 @@ export class SiteSectionRepository {
         return SiteSection.bulkCreate(data, { transaction })
     }
 
+    static async findByCompanyId(companyId: SiteSection['companyId']) {
+        return SiteSection.findAll({
+            where: { companyId },
+            attributes: { exclude: ['createdAt', 'updatedAt'] },
+            order: [['sortOrder', 'ASC'], ['id', 'ASC']]
+        })
+    }
+
 }
