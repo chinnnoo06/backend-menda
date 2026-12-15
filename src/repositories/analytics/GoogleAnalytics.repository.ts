@@ -298,8 +298,10 @@ export class GoogleAnalyticsRepository {
             { name: "visited", filterExpression: { funnelEventFilter: { eventName: "session_start" } } },
             ...(interestPrefixes.length ? [{
                 name: "interested",
+                // Los pasos del embudo no aceptan pagePath; unifiedPagePathScreen es la misma ruta sin query.
+                // Igual que sectionOf: "/" solo es la portada y "/productos" no incluye "/productos-nuevos"
                 filterExpression: or(interestPrefixes.map(prefix => ({
-                    funnelFieldFilter: { fieldName: "pagePath", stringFilter: { matchType: "BEGINS_WITH", value: prefix } }
+                    funnelFieldFilter: { fieldName: "unifiedPagePathScreen", stringFilter: { matchType: "FULL_REGEXP", value: this.sectionRegex(prefix) } }
                 })))
             }] : []),
             {
@@ -318,6 +320,12 @@ export class GoogleAnalyticsRepository {
         const people = new Map(rowsOf(data.funnelTable).map(row => [dim(row).replace(/^\d+\.\s*/, ""), metric(row)]));
 
         return steps.map(step => ({ step: step.name, people: people.get(step.name) ?? 0 }));
+    }
+
+    static sectionRegex(prefix: string): string {
+        const base = prefix.replace(/\/+$/, "");
+        if (!base) return "^/$";
+        return `^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/.*)?$`;
     }
 
     // --- blog ---
