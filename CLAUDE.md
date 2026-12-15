@@ -82,17 +82,19 @@ La especificación original de Menda (`menda-dashboard-especificacion.md`) estab
 - `services/analytics/` (uno por pantalla) con caché por empresa + pantalla + periodo.
 - Controllers y rutas de analítica, y los endpoints "Probar conexión" y "Ver conteo de los últimos 30 días".
 
-**El contrato entre los dos:** Francisco deja un middleware que, para cualquier ruta de analítica, pone en la petición:
+**El contrato entre los dos:** para cualquier ruta de analítica, los middlewares de Francisco ya validaron que la empresa existe (y, para el cliente, que no está suspendida) y dejan en la petición **solo la empresa base**:
 
 ```ts
-req.company // Company completa, con branding, dataSources, conversionDefinitions y siteSections ya cargados
+req.company // instancia de Company, sin relaciones (findByPk)
 ```
 
-Alejandro nunca consulta empresas ni usuarios. Sus services reciben el `company` y el periodo:
+Alejandro nunca consulta usuarios ni valida empresas. El controller le pasa al service `req.company.id` (o `req.company` si necesita algún campo base, como `hasBlog`) y el periodo; **el service trae lo que esa pantalla necesite** (`dataSources`, `conversionDefinitions`, `siteSections`…) con sus propios repositorios:
 
 ```ts
-AnalyticsService.getSummary(req.company, period)
+AnalyticsService.getSummary(req.company.id, period)
 ```
+
+Así cada pantalla consulta solo las tablas que usa, en lugar de cargar todas las relaciones en cada petición.
 
 ## 5. Base de datos (fase 1: 11 tablas + `Invitation`)
 
@@ -109,7 +111,7 @@ Convenciones de la Parte 2: tablas en PascalCase singular, `id` numérico (sin `
 | **DataSource** | Conexiones externas | `companyId`, `type` (`ga4`/`gsc`/`posthog`), `identifier`, `status` (`ok`/`error`/`off`), `lastError`, `lastTestedAt`. Único (`companyId`, `type`) |
 | **ConversionDefinition** | Qué cuenta como contacto | `companyId`, `channel` (`whatsapp`/`form`/`phone`/`email`/`chat`, guardado como STRING), `label`, `source` (`ga4`/`posthog`), `rule`, `isActive`. Único (`companyId`, `channel`) |
 | **SiteSection** | Cómo se agrupan las páginas | `companyId`, `name`, `pathPrefix`, `sortOrder`, `countsAsInterest`. Único (`companyId`, `pathPrefix`) |
-| **Invitation** | Enlace para crear el `Owner` de una empresa que ya existe | `id`, `companyId` (opcional), `recipientNote`, `tokenHash` (único), `expiresAt` (72 h), `usedAt`, `revokedAt`, `createdById` → `Admin`, fechas. El estado (`InvitationStatus`: `pending`/`used`/`revoked`/`expired`) se calcula, no se guarda |
+| **Invitation** | Enlace para crear el `Owner` de una empresa que ya existe | `id`, `companyId` (obligatorio), `recipientNote`, `tokenHash` (único), `expiresAt` (72 h), `usedAt`, `revokedAt`, `createdById` → `Admin`, fechas. El estado (`InvitationStatus`: `pending`/`used`/`revoked`/`expired`) se calcula, no se guarda |
 | **TermsOfService** | Versiones de los términos | `version` (único), `content`, `publishedAt` |
 | **PrivacyNotice** | Versiones del aviso de privacidad | `version` (único), `content`, `publishedAt` |
 
@@ -133,7 +135,7 @@ Convenciones de la Parte 2: tablas en PascalCase singular, `id` numérico (sin `
 
 ### Flujos
 
-1. **Invitar (admin):** `POST /api/companies/:companyId/invitations` crea la `Invitation` de esa empresa (vence en 72 h) y devuelve el enlace para que el admin lo copie o se mande por correo. **MVP:** 409 si la empresa ya tiene un `Owner` o una invitación pendiente (generar una nueva revoca la pendiente es la alternativa; se decide al implementarlo). El admin puede listarlas y revocarlas.
+1. **Invitar (admin):** `POST /api/admin/invitations` con `{ companyId, recipientNote? }` crea la `Invitation` de esa empresa (vence en 72 h; 404 si la empresa no existe) y devuelve el token para que el admin copie el enlace. El admin puede listarlas y revocarlas. **Pendiente:** el correo de invitación (no existe en `AuthEmail`) y decidir qué pasa si la empresa ya tiene un `Owner` o una invitación pendiente (409, o que la nueva revoque la pendiente); hoy no se revisa.
 2. **Abrir el enlace:** antes de mostrar el formulario, el frontend llama a `POST /api/auth/owner/invitation/check`, que solo confirma que la invitación sigue activa (`InvitationController.checkInvitation`, después de `validateInvitationToken`), para no mostrar el formulario si ya no sirve. `register` la vuelve a validar. Vencida, usada o revocada → "pídele una nueva a Menda", sin más detalle.
 3. **Registrarse:** `POST /api/auth/owner/register` con el token de la invitación, nombre, correo, contraseña y **`acceptLegal: true`**. En una transacción: crea el `Owner` con `companyId` de la invitación y las versiones vigentes de términos y aviso con su fecha, y marca la invitación como usada (`UPDATE … WHERE usedAt IS NULL AND revokedAt IS NULL`; 0 filas → 409, para que no se use dos veces). Manda el correo de verificación (`OwnerToken` `email_verification`).
 4. **Verificar correo:** `POST /api/auth/owner/verify-email` pone `isVerified = true`. Hay reenvío (`…/resend-verify-email`).
@@ -234,7 +236,7 @@ Pendiente:
 | `GET/POST/PATCH/DELETE /admin/companies/:companyId/sections…` | Secciones del sitio |
 | `GET /admin/companies/:companyId/analytics/…` | "Ver como cliente": las mismas rutas de analítica del cliente, con `validateCompanyExists` en lugar de `companyApproved` |
 
-Los controllers de analítica son los mismos para el cliente y el admin. Lo único que cambia es cómo se llena `req.company`:
+Los controllers de analítica son los mismos para el cliente y el admin. Lo único que cambia es cómo se llena `req.company` (siempre la empresa base; las relaciones las trae el service):
 - cliente: `companyApproved` (por la sesión; también responde 403 `COMPANY_SUSPENDED` si la empresa está suspendida);
 - admin: `validateCompanyIdParam` + `validateCompanyExists` (por `id` en la URL).
 
@@ -291,7 +293,7 @@ El sitio del cliente solo lleva las etiquetas normales de GA4 (y PostHog si apli
 
 **No cambia:** estructura, pantallas, orden de las tarjetas, textos de "qué significa", tipografías, fondos, bordes y grises.
 
-El branding viaja dentro de `GET /owner` (cliente) y del detalle de empresa (admin).
+El branding viaja dentro de `GET /auth/owner/me` (cliente, `TOwnerMeQuery`) y del detalle de empresa (admin).
 
 ## 10. Variables de entorno (además de las de la Parte 2)
 
@@ -329,16 +331,22 @@ Los seeds los corre el usuario, no Claude.
 
 ## 13. Orden de trabajo sugerido
 
-1. ~~Modelos y enums~~ (listos). Adaptar `config/env.ts`, `db.ts`, `cors.ts`, `limiter.ts`, `server.ts`, `index.ts`.
-2. `utils/error.ts`, `utils/jwt.ts`, `utils/password.ts`, `utils/token.ts`, `middleware/error.ts`, `middleware/reqValidation.ts`.
-3. ~~Seed~~ (listo; falta que el usuario lo corra y compruebe que levanta con `db.sync({ alter: true })`).
-4. ~~Auth y admin~~: `/api/auth` y `/api/admin` (invitaciones, alta/lista/detalle/suspensión de empresas) listos. `/api/owner` definido. Legal listo. **Admin completo**; **owner definido** (rutas, middlewares y controller listos; los métodos del owner en `AuthService` tiran "pendiente de implementar" y cada uno dice qué debe hacer).
-5. Invitaciones, registro por invitación, verificación de correo, recuperación y cambio de correo (con correos y los `…/check`).
-6. Legal: modelos ya hechos, `LegalService`, router y `ownerLegalAccepted`.
-7. Admin: invitaciones, empresas, marca, fuentes, contactos y secciones.
-8. Middlewares `companyApproved` y `validateCompanyExists` dejando `req.company` completo. **Con esto Alejandro ya puede trabajar la analítica en paralelo.**
-9. Analítica (Alejandro): repositorios → services → controllers → rutas.
-10. Probar con dilae: eventos clave de GA4 en su sitio, GA4 y PostHog midiendo juntos un mes para comprobar que los contactos cuadren (hoy su dashboard marca 102 conversiones pero el embudo casi no muestra contactos, y "Chat" pesa mucho más: puede que se cuente abrir el chat como contacto).
+Hecho:
+
+- Modelos y enums; `config/`, `utils/`, `middleware/error.ts`, `middleware/reqValidation.ts`, `server.ts`.
+- Seed (falta que el usuario lo corra contra Neon).
+- Legal completo (`LegalService`, router, `ownerLegalAccepted`).
+- **Admin completo:** auth del admin, mi cuenta, invitaciones (lista, crear, revocar) y empresas (alta con relaciones y logos, lista, detalle, suspender, reactivar).
+- **Owner definido:** rutas, middlewares (`authOwner`, `companyApproved`) y controllers listos; los métodos del owner en `AuthService` y `OwnerService` tiran "pendiente de implementar" y cada uno dice qué debe hacer.
+- Correos de auth con textos de Menda Studio (colores temporales).
+
+Falta:
+
+1. Analítica (Alejandro); `req.company` ya está listo como lo describe la sección 4, así que puede trabajar en paralelo: repositorios → services → controllers → rutas de `/api/company/analytics` y `/api/admin/companies/:companyId/analytics`.
+2. Owner: registro por invitación, verificación, login, `me`, recuperación, cambio de correo, perfil, avatar y contraseña. Correo de invitación.
+3. Admin pendiente (sección 7): marca, fuentes, contactos y secciones.
+4. Owner sobre su empresa (`/api/company`, sección 7).
+5. Probar con dilae: eventos clave de GA4 en su sitio, GA4 y PostHog midiendo juntos un mes para comprobar que los contactos cuadren (hoy su dashboard marca 102 conversiones pero el embudo casi no muestra contactos, y "Chat" pesa mucho más: puede que se cuente abrir el chat como contacto).
 
 ## 14. Reglas específicas del proyecto para Claude
 
@@ -470,8 +478,8 @@ src/
 ├── emails/               plantillas y envíos de correo
 ├── jobs/                 tareas de node-cron (*.job.ts)
 ├── seeds/                seed de desarrollo
-├── utils/                funciones sin estado (error.ts, jwt.ts, password.ts, date.ts, money.ts…)
-└── uploads/              archivos subidos (no se sube al repo)
+├── utils/                funciones sin estado (error.ts, jwt.ts, password.ts, token.ts, deleteFiles.ts)
+└── uploads/              archivos subidos: companies/ (logos) y owners/ (avatares). Por ahora sí se sube al repo para compartir los archivos de prueba
 ```
 
 - **Por dominio, nunca archivos sueltos:** cada capa repite las mismas subcarpetas de dominio (p. ej. `user/`, `company/`, `billing/`). `auth`, `catalog` y lo transversal pueden ir en la raíz de cada capa.
@@ -720,7 +728,7 @@ export interface TRequestWithItem<P = {}, ResB = unknown, ReqB = unknown, Q = {}
 }
 ```
 
-- **Qué se guarda en `req`:** las **sesiones** (`req.user`) son consultas ligeras con solo los campos de sesión (tipo `…SessionQuery`); las **entidades** que cargan los middlewares son siempre la instancia completa del modelo (sin `attributes`), para que el service la modifique sin otra consulta.
+- **Qué se guarda en `req`:** las **sesiones** (`req.user`) son consultas ligeras con solo los campos de sesión (tipo `…SessionQuery`); las **entidades** que cargan los middlewares (`req.company`, `req.invitation`…) son la instancia del modelo **base**: todas sus columnas (sin `attributes`), para que el service la modifique sin otra consulta, pero **sin relaciones** (sin `include`). Sirven para validar que existe (y que es del usuario) y para editarla. Si una acción necesita tablas relacionadas, el service las consulta con el `id` (`req.company.id`), para no traer todas las relaciones en cada petición.
 
 ### Auth y sesión
 
@@ -778,7 +786,8 @@ Todos responden 429 `{ message, code: 'RATE_LIMIT_EXCEEDED' }`, con límites má
 | Limiter | Dónde | Producción |
 |---|---|---|
 | `generalLimiter` | toda la API (`server.use('/api', …)`) | 300 / min |
-| `loginLimiter` | logins | 20 / 15 min, solo fallidas (`skipSuccessfulRequests`) |
+| `loginLimiter` | login del owner | 20 / 15 min, solo fallidas (`skipSuccessfulRequests`) |
+| `adminLoginLimiter` | login del admin | 5 / 15 min, solo fallidas |
 | `accountLimiter` | registro, recuperar contraseña, enlaces con token | 10 / 15 min |
 
 - Detrás de Nginx: `server.set('trust proxy', 'loopback')` para que `req.ip` sea la del visitante. Sin eso todos comparten la IP del proxy.
@@ -820,7 +829,6 @@ Todos responden 429 `{ message, code: 'RATE_LIMIT_EXCEEDED' }`, con límites má
 | ConversionDefinition | (`companyId`, `channel`) único | Qué cuenta como contacto; un solo canal por empresa |
 | SiteSection | (`companyId`, `pathPrefix`) único | Secciones de una empresa; sin prefijos repetidos |
 | Invitation | `tokenHash` único | Abrir el enlace de la invitación (`check` y `register`) |
-| Invitation | `companyId` | Invitaciones de una empresa; revisar si ya hay una pendiente |
 | TermsOfService | `version` único | Evitar versiones repetidas |
 | TermsOfService | `publishedAt` | Buscar la versión vigente (`LegalService`) |
 | PrivacyNotice | `version` único | Evitar versiones repetidas |
