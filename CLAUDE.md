@@ -290,7 +290,7 @@ El sitio del cliente solo lleva las etiquetas normales de GA4 y los eventos de c
 
 ### Caché
 
-- En memoria (`services/analytics/AnalyticsCache.service.ts`), **llave = empresa + pantalla + periodo**. 10 minutos para `today`, 1 hora para lo demás y 1 minuto para `realtime`. Se guarda la promesa para que varias peticiones esperen la misma consulta. Una consulta fallida **o una respuesta con `partial: true`** se olvida para reintentar.
+- En memoria (`services/analytics/AnalyticsCache.service.ts`), **llave = empresa + pantalla + periodo**. 10 minutos para `today`, 1 hora para lo demás y 1 minuto para `realtime`. Se guarda la promesa para que varias peticiones esperen la misma consulta. Una consulta fallida **o una respuesta con `partial: true`** se olvida para reintentar. "Probar conexión" borra la caché de esa empresa.
 - Ante un fallo de cuota (429), de Google (5xx) o de red se reintenta una vez a los 500 ms; los 4xx (permisos, ID mal) no se reintentan.
 - GA4 limita las consultas por propiedad al día: cada pantalla pide solo lo que muestra.
 - Fase 2: una tarea diaria en `jobs/` que guardará las cifras por día en la base.
